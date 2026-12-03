@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Garage Retrieval Twin</title>
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#241406;--dim:#665747;--line:#d8cfc1;--asphalt:#2b1808;--paint:#f5f1ea;--yellow:#f0a818;--red:#c9301c;--blue:#1d5fa8;color-scheme:light}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#f5f1ea;color:var(--ink);font:16px/1.4 "Libre Franklin","Franklin Gothic Medium","Helvetica Neue",Arial,sans-serif;display:grid;grid-template-rows:auto auto minmax(0,1fr);overflow-x:hidden}
+header{display:flex;flex-wrap:wrap;gap:6px 40px;align-items:end;justify-content:space-between;padding:16px 24px 12px}
+h1{font-size:30px;line-height:1.1;font-weight:800;letter-spacing:-.015em;margin:0;max-width:34em}
+#clock{font-size:30px;line-height:1.1;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+#plans{display:block;width:100%;height:clamp(240px,42vh,460px);background:var(--asphalt);cursor:pointer;touch-action:manipulation}
+main{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) 250px;gap:28px;padding:14px 24px 16px}
+h2{font-size:16px;font-weight:800;margin:0 0 2px}
+p{margin:0;color:var(--dim);font-size:14px}
+.chart{display:grid;grid-template-rows:auto minmax(150px,1fr)}
+#chart{width:100%;height:100%;display:block}
+table{border-collapse:collapse;width:100%;font-size:15px;margin-top:6px}
+th{text-align:left;font-weight:400;color:var(--dim);font-size:14px;padding:2px 0 4px;border-bottom:2px solid var(--ink)}
+td{padding:5px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+td:not(:first-child),th:not(:first-child){text-align:right;padding-left:10px;white-space:nowrap}
+tr.on td{font-weight:800}
+tr.on td:first-child{box-shadow:inset 0 -3px var(--yellow)}
+.now{display:flex;flex-wrap:wrap;gap:4px 22px;margin-top:10px}
+.now div{font-size:14px;color:var(--dim)}
+.now b{display:block;font-size:24px;line-height:1.15;color:var(--ink);font-variant-numeric:tabular-nums}
+form{display:grid;gap:9px;align-content:start}
+.row{display:flex;gap:0}
+button{font:600 15px/1 inherit;font-family:inherit;min-height:40px;padding:0 12px;border:1.5px solid var(--ink);background:#f5f1ea;color:var(--ink);cursor:pointer;flex:1}
+.row button+button{border-left:0}
+button:hover{background:#e8dfd1}
+button[aria-pressed=true]{background:var(--ink);color:#fff}
+button.fault{border-color:var(--red);color:var(--red)}
+button.fault[aria-pressed=true]{background:var(--red);color:#fff}
+button:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+label{font-size:14px;color:var(--dim);display:block}
+label b{color:var(--ink);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--ink);margin:4px 0 0}
+@media(max-width:1000px){body{display:block}main{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.chart{grid-column:1/-1;height:260px}}
+@media(max-width:620px){main{grid-template-columns:minmax(0,1fr);padding:14px 16px}header{padding:14px 16px}h1,#clock{font-size:24px}#plans{height:560px}}
+</style></head><body>
+<header><h1>How many robots keep the wait near ten minutes?</h1><div id="clock">5:00 pm</div></header>
+<canvas id="plans" aria-label="Floor plans of the three garage levels. Click a parked car to request it."></canvas>
+<main>
+<section class="chart"><div><h2 id="ct">Wait for each delivered car</h2><p>Minutes from request to entry bay. Red dots waited more than 15.</p></div><canvas id="chart"></canvas></section>
+<section><h2>This peak, simulated 1,000 times</h2><p id="bt"></p>
+<table><thead><tr><th>Fleet</th><th>Mean wait</th><th>Over 15 min</th><th>Robot use</th></tr></thead><tbody id="tb"></tbody></table>
+<div class="now"><div><b id="nw">0</b>waiting now</div><div><b id="nd">0</b>delivered</div><div><b id="nm">–</b>mean wait, min</div><div><b id="nu">–</b>robot use</div></div></section>
+<form onsubmit="return false">
+<div><label>Robots in the fleet</label><div class="row" id="fleet"><button type="button" data-c="1">1</button><button type="button" data-c="2">2</button><button type="button" data-c="3">3</button></div></div>
+<button type="button" class="fault" id="fault" aria-pressed="false">Take one robot offline</button>
+<div><label for="rate">Requests per hour <b id="rv">8</b></label><input id="rate" type="range" min="4" max="14" step="1" value="8"></div>
+<div><label>Model minutes per second</label><div class="row" id="speed"><button type="button" data-s="1">1</button><button type="button" data-s="3">3</button><button type="button" data-s="10">10</button></div></div>
+<div class="row"><button type="button" id="play">Pause</button><button type="button" id="end">End</button><button type="button" id="reset">Restart</button></div>
+</form>
+</main>
+<script id="engine">
+function rng(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function tri(u,a,m,b){const f=(m-a)/(b-a);return u<f?a+Math.sqrt(u*(b-a)*(m-a)):b-Math.sqrt((1-u)*(b-a)*(b-m))}
+// Discrete-event model: Poisson requests -> FIFO queue -> c robots (triangular 6/9/14 min) -> delivered.
+// Arrivals and cycle times use separate streams, so the same seed gives every fleet the same evening.
+class Sim{
+ constructor(c,seed,perHour){this.c=c;this.lam=perHour/60;this.ra=rng(seed*2+1);this.rs=rng(seed*2+900001);this.t=0;this.q=[];this.jobs=[];this.done=[];this.n=0;this.off=0;this.qa=0;this.ba=0;this.ca=0;for(let i=0;i<9;i++){this.ra();this.rs()}this.next=this.gap()}
+ gap(){return this.t-Math.log(1-this.ra())/this.lam}
+ cap(){return this.c-this.off}
+ add(x){this.n++;this.q.push(Object.assign({t0:this.t,s:tri(this.rs(),6,9,14)},x));this.start()}
+ start(){while(this.q.length&&this.jobs.length<this.cap()){const j=this.q.shift();j.a=this.t;j.e=this.t+j.s;const used=this.jobs.map(k=>k.u);j.u=[0,1,2].find(i=>!used.includes(i));this.jobs.push(j)}}
+ advance(T,onReq){for(;;){let j=null;for(const k of this.jobs)if(!j||k.e<j.e)j=k;const e=Math.min(this.next,j?j.e:Infinity,T),d=e-this.t;this.qa+=d*this.q.length;this.ba+=d*this.jobs.length;this.ca+=d*Math.max(this.cap(),this.jobs.length);this.t=e;
+  if(e>=T)return;if(j&&e===j.e){this.jobs.splice(this.jobs.indexOf(j),1);j.w=this.t-j.t0;this.done.push(j);this.start()}else{const x=onReq?onReq():{};if(x)this.add(x);this.next=this.gap()}}}
+ setOff(k){this.off=k;this.start()}
+ stats(){const w=this.done.map(j=>j.w);return{mean:w.length?w.reduce((a,b)=>a+b,0)/w.length:NaN,late:w.length?w.filter(x=>x>15).length/w.length:NaN,util:this.ca?this.ba/this.ca:0,queue:this.t?this.qa/this.t:0,arrived:this.n,delivered:w.length}}
+}
+function batch(c,perHour,n){const s={mean:0,late:0,util:0,queue:0,arrived:0,delivered:0};let k=0;for(let i=0;i<n;i++){const m=new Sim(c,i+1,perHour);m.advance(240);const r=m.stats();if(isNaN(r.mean))continue;k++;for(const f in s)s[f]+=r[f]}for(const f in s)s[f]/=k;return s}
+</script>
+<script>
+{
+const $=i=>document.getElementById(i),C={asphalt:'#2b1808',edge:'#1b0f05',paint:'#f5f1ea',yellow:'#f0a818',red:'#ef4a35',orange:'#ff6a1a'};
+const cars=['#b9bec2','#e6e7e6','#8e959b','#6f8fb0','#a9483d'];
+const LX=22.1,WY=16.4,SW=2.6,SL=5.2,SH={x:16.1,y:6.6,w:5.5,h:3.2},BAY={x:18.7,y:13.9};
+const slots=[];for(let l=0;l<3;l++)for(let i=0;i<6;i++)for(let r=0;r<2;r++)slots.push({l,x:(i+.5)*SW,y:r?WY-SL/2:SL/2,r,full:true,col:cars[(i*3+r*2+l*4)%5],want:false,back:0});
+let sim,vr,fleet=2,rate=8,speed=3,run=true,faultAt=null,last=0,table={},seed=529,flash=[];
+const pick=()=>{const f=slots.filter(s=>s.full&&!s.want);if(!f.length)return null;const s=f[Math.floor(vr()*f.length)];s.want=true;return{slot:s}};
+function reset(){sim=new Sim(fleet,seed,rate);vr=rng(5);faultAt=null;flash=[];slots.forEach(s=>{s.full=true;s.want=false;s.back=0});ui();draw()}
+function ui(){document.querySelectorAll('#fleet button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.c===fleet));document.querySelectorAll('#speed button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.s===speed));
+ $('fault').setAttribute('aria-pressed',sim.off>0);$('fault').textContent=sim.off?'Bring the robot back':'Take one robot offline';$('play').textContent=run?'Pause':'Run';$('rv').textContent=rate;
+ $('tb').innerHTML=[1,2,3].map(c=>{const r=table[c];return`<tr class="${c===fleet-sim.off?'on':''}"><td>${c} robot${c>1?'s':''}</td><td>${r.mean.toFixed(1)} min</td><td>${Math.round(r.late*100)}%</td><td>${Math.round(r.util*100)}%</td></tr>`}).join('');
+ $('bt').textContent=`Four-hour peak, ${rate} requests an hour.`}
+function compute(){for(const c of[1,2,3])table[c]=batch(c,rate,1000)}
+function step(T){T=Math.min(T,240);sim.advance(T,pick);for(const j of sim.jobs){const s=j.slot;if(s&&s.full&&(sim.t-j.a)/j.s>.5){s.full=false;s.want=false;s.back=sim.t+40}}
+ for(const j of sim.done)if(j.slot&&!j.seen){j.seen=true;if(j.slot.full&&j.slot.want){j.slot.full=false;j.slot.want=false;j.slot.back=sim.t+40}flash.push({t:sim.t,w:j.w})}
+ for(const s of slots)if(!s.full&&sim.t>s.back){s.full=true;s.col=cars[Math.floor(vr()*5)]}if(sim.t>=240)run=false}
+// Where a robot is drawn at fraction f of its cycle. Animation only: the model draws one random time for the whole cycle.
+function pose(j){const f=(sim.t-j.a)/j.s,s=j.slot,ay=WY/2,lift={x:SH.x+2.75,y:ay},mix=(a,b,k)=>a+(b-a)*Math.max(0,Math.min(1,k));
+ if(f<.12)return{l:f<.06?0:s.l,x:lift.x,y:lift.y,a:0};
+ if(f<.32)return{l:s.l,x:mix(lift.x,s.x,(f-.12)/.2),y:ay,a:0};
+ if(f<.4)return{l:s.l,x:s.x,y:mix(ay,s.y,(f-.32)/.08),a:Math.PI/2};
+ if(f<.5)return{l:s.l,x:s.x,y:s.y,a:Math.PI/2};
+ if(f<.58)return{l:s.l,x:s.x,y:mix(s.y,ay,(f-.5)/.08),a:Math.PI/2,car:1};
+ if(f<.78)return{l:s.l,x:mix(s.x,lift.x,(f-.58)/.2),y:ay,a:0,car:1};
+ if(f<.9)return{l:f<.84?s.l:0,x:lift.x,y:lift.y,a:0,car:1};
+ return{l:0,x:mix(lift.x,BAY.x,(f-.9)/.08),y:mix(lift.y,BAY.y,(f-.9)/.08),a:0,car:1}}
+let hit=[];
+function fit(cv){const r=cv.getBoundingClientRect(),d=window.devicePixelRatio||1,w=Math.round(r.width*d),h=Math.round(r.height*d);if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}const g=cv.getContext('2d');g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,r.width,r.height);return[g,r.width,r.height]}
+function carAt(g,x,y,a,col,u,ring){g.save();g.translate(x,y);g.rotate(a);const L=4.5*u,W=1.8*u;g.fillStyle=col;g.beginPath();g.roundRect(-L/2,-W/2,L,W,W*.28);g.fill();g.fillStyle='rgba(20,24,28,.72)';g.beginPath();g.roundRect(L*.06,-W*.38,L*.16,W*.76,W*.1);g.fill();g.beginPath();g.roundRect(-L*.36,-W*.36,L*.12,W*.72,W*.1);g.fill();if(ring){g.strokeStyle=C.yellow;g.lineWidth=3;g.beginPath();g.roundRect(-L/2-3,-W/2-3,L+6,W+6,W*.3);g.stroke()}g.restore()}
+function bot(g,x,y,a,u,off){g.save();g.translate(x,y);g.rotate(a);g.fillStyle=off?'#777d82':C.orange;g.fillRect(-2*u,-.65*u,4*u,1.3*u);g.fillStyle='#1d2023';for(const sx of[-1,1])for(const sy of[-1,1])g.fillRect(sx*1.4*u-.42*u,sy*.8*u-.15*u,.84*u,.3*u);g.restore()}
+function draw(){const[g,W,H]=fit($('plans'));const col=W<620?1:3,row=3/col,pad=14,cw=W/col,ch=H/row,u=Math.min((cw-pad*2)/LX,(ch-34-pad)/WY);hit=[];const ox=[],oy=[];
+ for(let l=0;l<3;l++){const px=(l%col)*cw+(cw-LX*u)/2,py=Math.floor(l/col)*ch+30+(ch-30-WY*u)/2-4;ox[l]=px;oy[l]=py;const X=v=>px+v*u,Y=v=>py+v*u;
+  g.fillStyle=C.edge;g.fillRect(X(0),Y(0),LX*u,WY*u);g.fillStyle='#fff';g.font='600 16px "Libre Franklin","Franklin Gothic Medium",Arial';g.textBaseline='alphabetic';g.fillText(['Level 1, entry','Level 2','Level 3'][l],X(0),Y(0)-9);
+  g.strokeStyle=C.paint;g.lineWidth=1.5;g.beginPath();for(let i=0;i<=6;i++){g.moveTo(X(i*SW),Y(.2));g.lineTo(X(i*SW),Y(SL));g.moveTo(X(i*SW),Y(WY-SL));g.lineTo(X(i*SW),Y(WY-.2))}g.stroke();
+  g.strokeStyle=C.yellow;g.setLineDash([7,6]);g.beginPath();g.moveTo(X(.5),Y(WY/2));g.lineTo(X(SH.x),Y(WY/2));g.stroke();g.setLineDash([]);
+  g.fillStyle='#0e0702';g.fillRect(X(SH.x),Y(SH.y),SH.w*u,SH.h*u);g.strokeStyle=C.yellow;g.lineWidth=2;g.strokeRect(X(SH.x),Y(SH.y),SH.w*u,SH.h*u);g.fillStyle=C.paint;g.font='14px "Libre Franklin","Franklin Gothic Medium",Arial';g.fillText('Lift',X(SH.x),Y(SH.y)-5);
+  if(l===0){g.strokeRect(X(BAY.x-2.8),Y(BAY.y-1.4),5.6*u,2.8*u);g.fillText('Entry bay',X(BAY.x-2.8),Y(BAY.y-1.4)-5)}
+  for(const s of slots)if(s.l===l&&s.full){carAt(g,X(s.x),Y(s.y),s.r?-Math.PI/2:Math.PI/2,s.col,u,s.want);hit.push({s,x:X(s.x),y:Y(s.y)})}}
+ const busy=new Set(sim.jobs.map(j=>j.u));let k=0;for(let i=0;i<fleet;i++)if(!busy.has(i)){const off=k<sim.off;k++;bot(g,ox[0]+13.2*u,oy[0]+(WY/2+(k-2)*1.9)*u,0,u,off)}
+ for(const j of sim.jobs){if(!j.slot)continue;const p=pose(j),x=ox[p.l]+p.x*u,y=oy[p.l]+p.y*u;bot(g,x,y,p.a,u);if(p.car){carAt(g,x,y,p.a,j.slot.col,u,true)}}
+ const s=sim.stats();$('nw').textContent=sim.q.length;$('nd').textContent=s.delivered;$('nm').textContent=isNaN(s.mean)?'–':s.mean.toFixed(1);$('nu').textContent=sim.t>0?Math.round(s.util*100)+'%':'–';
+ const m=Math.floor(sim.t),hh=5+Math.floor(m/60);$('clock').textContent=`${hh}:${String(m%60).padStart(2,'0')} pm`;chart()}
+function chart(){const[g,W,H]=fit($('chart'));const l=38,r=8,t=10,b=24,mx=Math.max(30,...sim.done.map(j=>j.w))*1.06,X=v=>l+(W-l-r)*v/240,Y=v=>H-b-(H-t-b)*v/mx;g.font='14px "Libre Franklin","Franklin Gothic Medium",Arial';
+ g.fillStyle='rgba(216,50,31,.07)';g.fillRect(X(0),Y(mx),W-l-r,Y(15)-Y(mx));g.strokeStyle='#d8cfc1';g.lineWidth=1;g.fillStyle='#665747';g.textAlign='right';g.textBaseline='middle';const st=mx>70?30:mx>40?15:10;for(let v=0;v<mx;v+=st){g.beginPath();g.moveTo(X(0),Y(v));g.lineTo(X(240),Y(v));g.stroke();g.fillText(v,l-8,Y(v))}
+ g.textAlign='center';g.textBaseline='alphabetic';for(let h=0;h<=4;h++)g.fillText((5+h)+' pm',Math.min(W-20,Math.max(l+12,X(h*60))),H-6);
+ g.strokeStyle='#c9301c';g.lineWidth=1.5;g.beginPath();g.moveTo(X(0),Y(15));g.lineTo(X(240),Y(15));g.stroke();
+ if(faultAt!==null){g.strokeStyle='#241406';g.setLineDash([4,4]);g.beginPath();g.moveTo(X(faultAt),t);g.lineTo(X(faultAt),H-b);g.stroke();g.setLineDash([]);g.fillStyle='#241406';g.textAlign=faultAt>170?'right':'left';g.fillText('robot offline',X(faultAt)+(faultAt>170?-6:6),t+12)}
+ for(const j of sim.done){g.fillStyle=j.w>15?'#c9301c':'#241406';g.beginPath();g.arc(X(j.e),Y(j.w),4.5,0,7);g.fill()}}
+function tick(n){const d=Math.min(.1,(n-last)/1000);last=n;if(run){step(sim.t+d*speed);draw();if(!run)ui()}requestAnimationFrame(tick)}
+$('fleet').onclick=e=>{const c=+e.target.dataset.c;if(c){fleet=c;run=true;reset()}};
+$('speed').onclick=e=>{const s=+e.target.dataset.s;if(s){speed=s;ui()}};
+$('fault').onclick=()=>{if(sim.off)sim.setOff(0);else{sim.setOff(1);faultAt=sim.t}ui();draw()};
+$('rate').oninput=e=>{rate=+e.target.value;compute();run=true;reset()};
+$('play').onclick=()=>{if(sim.t>=240)reset();run=!run;ui()};$('reset').onclick=()=>{run=true;reset()};$('end').onclick=()=>{step(240);ui();draw()};
+$('plans').onclick=e=>{const r=e.currentTarget.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let b=null,bd=26;for(const h of hit){const d=Math.hypot(h.x-x,h.y-y);if(d<bd){bd=d;b=h}}if(b&&!b.s.want&&sim.t<240){b.s.want=true;sim.add({slot:b.s});draw()}};
+addEventListener('keydown',e=>{if(e.code==='Space'&&e.target.tagName!=='BUTTON'&&e.target.tagName!=='INPUT'){e.preventDefault();$('play').click()}});
+addEventListener('resize',draw);compute();reset();step(35);draw();if(document.fonts)document.fonts.ready.then(draw);requestAnimationFrame(n=>{last=n;tick(n)});
+}
+</script></body></html>
